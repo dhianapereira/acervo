@@ -51,6 +51,92 @@ void main() {
     expect(calls, 2);
   });
 
+  test('fetches videos by id in batches and omits unavailable ids', () async {
+    var calls = 0;
+    final client = YouTubeApiClient(
+      accessToken: 'token',
+      httpClient: MockClient((request) async {
+        calls += 1;
+        expect(request.url.queryParameters.containsKey('myRating'), isFalse);
+        final ids = request.url.queryParameters['id']!.split(',');
+        if (calls == 1) {
+          expect(ids, hasLength(50));
+          return http.Response(
+            '{"items":[{"id":"video-0","snippet":{"title":"First"}}]}',
+            200,
+          );
+        }
+        expect(ids, ['video-50']);
+        return http.Response('{"items":[]}', 200);
+      }),
+    );
+
+    final videos = await client.fetchVideosByIds(
+      List.generate(51, (index) => 'video-$index'),
+    );
+
+    expect(videos.map((video) => video.id), ['video-0']);
+    expect(calls, 2);
+  });
+
+  test('fetches the authenticated channel liked playlist id', () async {
+    final client = YouTubeApiClient(
+      accessToken: 'token',
+      httpClient: MockClient((request) async {
+        expect(request.url.path, '/youtube/v3/channels');
+        expect(request.url.queryParameters['mine'], 'true');
+        return http.Response(
+          '{"items":[{"contentDetails":{"relatedPlaylists":'
+          '{"likes":"liked-playlist"}}}]}',
+          200,
+        );
+      }),
+    );
+
+    expect(await client.fetchLikedPlaylistId(), 'liked-playlist');
+  });
+
+  test('fetches playlist video references and follows pagination', () async {
+    var calls = 0;
+    final client = YouTubeApiClient(
+      accessToken: 'token',
+      httpClient: MockClient((request) async {
+        calls += 1;
+        expect(request.url.queryParameters['playlistId'], 'liked-playlist');
+        if (calls == 1) {
+          return http.Response(
+            '{"nextPageToken":"next","items":[{"id":"item-private",'
+            '"snippet":'
+            '{"title":"Private video"},"contentDetails":'
+            '{"videoId":"private-id"}}]}',
+            200,
+          );
+        }
+        expect(request.url.queryParameters['pageToken'], 'next');
+        return http.Response(
+          '{"items":[{"id":"item-deleted","snippet":{"title":"Deleted video",'
+          '"resourceId":{"videoId":"deleted-id"}}}]}',
+          200,
+        );
+      }),
+    );
+
+    final references = await client.fetchPlaylistVideoReferences(
+      'liked-playlist',
+    );
+
+    expect(references.map((item) => item.id), ['private-id', 'deleted-id']);
+    expect(references.map((item) => item.title), [
+      'Private video',
+      'Deleted video',
+    ]);
+    expect(references.map((item) => item.playlistItemId), [
+      'item-private',
+      'item-deleted',
+    ]);
+    expect(calls, 2);
+  });
+
   test('creates playlists as private', () async {
     late http.Request sentRequest;
     final client = YouTubeApiClient(

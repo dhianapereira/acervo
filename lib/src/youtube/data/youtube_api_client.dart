@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:acervo/src/youtube/domain/playlist_item.dart';
+import 'package:acervo/src/youtube/domain/playlist_video_reference.dart';
 import 'package:acervo/src/youtube/domain/youtube_video.dart';
 import 'package:http/http.dart' as http;
 
@@ -45,6 +46,89 @@ class YouTubeApiClient {
     } while (pageToken != null);
 
     return videos;
+  }
+
+  /// Fetches video resources by ID in API-sized batches.
+  ///
+  /// Unlike videos.list with myRating, this is not capped at the 1000 most
+  /// recent ratings. IDs for deleted or inaccessible private videos are simply
+  /// absent from the response.
+  Future<List<YouTubeVideo>> fetchVideosByIds(Iterable<String> videoIds) async {
+    final ids = videoIds.toSet().toList(growable: false);
+    final videos = <YouTubeVideo>[];
+    for (var offset = 0; offset < ids.length; offset += 50) {
+      final end = offset + 50 < ids.length ? offset + 50 : ids.length;
+      final response = await _httpClient.get(
+        Uri.https('www.googleapis.com', '/youtube/v3/videos', {
+          'part': 'snippet',
+          'id': ids.sublist(offset, end).join(','),
+        }),
+        headers: _authorizationHeaders(),
+      );
+      final body = _decodeResponse(response);
+      final items = body['items'] as List<Object?>? ?? const [];
+      videos.addAll(
+        items.whereType<Map<String, Object?>>().map(YouTubeVideo.fromJson),
+      );
+    }
+    return videos;
+  }
+
+  /// Returns the authenticated channel's special liked-videos playlist ID.
+  Future<String> fetchLikedPlaylistId() async {
+    final response = await _httpClient.get(
+      Uri.https('www.googleapis.com', '/youtube/v3/channels', {
+        'part': 'contentDetails',
+        'mine': 'true',
+      }),
+      headers: _authorizationHeaders(),
+    );
+    final body = _decodeResponse(response);
+    final items = body['items'] as List<Object?>? ?? const [];
+    final channel = items.whereType<Map<String, Object?>>().firstOrNull;
+    final contentDetails =
+        channel?['contentDetails'] as Map<String, Object?>? ?? const {};
+    final related =
+        contentDetails['relatedPlaylists'] as Map<String, Object?>? ?? const {};
+    final playlistId = related['likes'] as String?;
+    if (playlistId == null || playlistId.isEmpty) {
+      throw const FormatException(
+        'The authenticated channel does not expose a liked-videos playlist.',
+      );
+    }
+    return playlistId;
+  }
+
+  /// Fetches lightweight references, including entries whose video resource
+  /// is no longer returned by videos.list.
+  Future<List<PlaylistVideoReference>> fetchPlaylistVideoReferences(
+    String playlistId,
+  ) async {
+    final references = <PlaylistVideoReference>[];
+    String? pageToken;
+    do {
+      final response = await _httpClient.get(
+        Uri.https('www.googleapis.com', '/youtube/v3/playlistItems', {
+          'part': 'snippet,contentDetails',
+          'playlistId': playlistId,
+          'maxResults': '50',
+          'pageToken': ?pageToken,
+        }),
+        headers: _authorizationHeaders(),
+      );
+      final body = _decodeResponse(response);
+      final items = body['items'] as List<Object?>? ?? const [];
+      for (final item in items.whereType<Map<String, Object?>>()) {
+        try {
+          references.add(PlaylistVideoReference.fromJson(item));
+        } on FormatException {
+          // YouTube can retain a playlist entry without exposing its video ID.
+          // Such an entry cannot be archived or copied.
+        }
+      }
+      pageToken = body['nextPageToken'] as String?;
+    } while (pageToken != null);
+    return references;
   }
 
   /// Returns private playlists owned by the user, keyed by title.

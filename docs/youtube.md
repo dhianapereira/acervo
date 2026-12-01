@@ -136,6 +136,24 @@ Para usar outro arquivo, passe `--config caminho/para/categorias.json`. O
 comando evita duplicatas e remove das playlists gerenciadas os vídeos que não
 estão mais curtidos ou que passaram a pertencer a outra categoria.
 
+O comando usa a playlist especial de curtidos como fonte para não ficar sujeito
+ao limite dos 1.000 itens mais recentes de `videos.list?myRating=like`. Os IDs
+são consultados em lotes de 50, portanto vídeos não listados continuam sendo
+categorizados normalmente.
+
+Para revisar vídeos privados ou excluídos que ainda aparecem nos curtidos:
+
+```sh
+dart run acervo youtube playlist clean-unavailable-liked
+```
+
+O comando acima é apenas uma simulação. Para remover esses itens da lista de
+curtidos, mantendo vídeos públicos e não listados:
+
+```sh
+dart run acervo youtube playlist clean-unavailable-liked --apply
+```
+
 Adicionar um vídeo a uma playlist custa 50 unidades da cota da YouTube Data
 API. Para coleções grandes, talvez seja necessário executar novamente no dia
 seguinte depois que a cota diária for renovada.

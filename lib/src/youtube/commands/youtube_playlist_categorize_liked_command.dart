@@ -74,7 +74,17 @@ class YouTubePlaylistCategorizeLikedCommand extends Command<int> {
 
     final client = YouTubeApiClient(accessToken: accessToken);
     try {
-      final videos = await client.fetchRatedVideos('like');
+      final likedPlaylistId = await client.fetchLikedPlaylistId();
+      final likedReferences = await client.fetchPlaylistVideoReferences(
+        likedPlaylistId,
+      );
+      final videos = await client.fetchVideosByIds(
+        likedReferences.map((reference) => reference.id),
+      );
+      final accessibleIds = videos.map((video) => video.id).toSet();
+      final unavailable = likedReferences
+          .where((reference) => !accessibleIds.contains(reference.id))
+          .toList(growable: false);
       final categorized = categorizeVideos(videos, categories);
       final categorizedCount = categorized.values.fold<int>(
         0,
@@ -88,6 +98,10 @@ class YouTubePlaylistCategorizeLikedCommand extends Command<int> {
       }
       stdout.writeln(
         '${videos.length - categorizedCount} video(s) did not match any category.',
+      );
+      stdout.writeln(
+        '${unavailable.length} unavailable liked video(s); use '
+        '"youtube playlist clean-unavailable-liked" to review them.',
       );
 
       if (!shouldApply) {
